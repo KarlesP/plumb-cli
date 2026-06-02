@@ -1,0 +1,193 @@
+name: verify
+
+# The thorough one: unit tests, a Release build, a published binary exercised by
+# the smoke tests, a package, and a reproducibility check.
+#
+# Only runs where it is worth the minutes — the protected branches, tags, and
+# pull requests into them. Work in progress is covered by unit-tests.yml, which
+# runs everywhere and finishes in about a minute.
+
+on:
+  push:
+    branches: [main, develop, release/prod]
+    tags: ['v*']
+  pull_request:
+    branches: [main, develop, release/prod]
+  workflow_dispatch:
+
+# Cancel a superseded run rather than paying for a build nobody will read.
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Normalises source paths into the assembly, which is what makes two builds of
+  # the same commit produce the same bytes. Deliberately not set in the project
+  # file: it strips the local paths a debugger needs, so it costs local debugging
+  # and buys nothing outside CI.
+  ContinuousIntegrationBuild: true
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # GitVersion and release notes need history, not a shallow clone.
+          fetch-depth: 0
+
+      # No version here on purpose. setup-dotnet reads global.json, so the SDK is
+      # pinned by a reviewable file in the repository rather than by a workflow
+      # edit — one place to change it, and the change shows up in a diff.
+      - name: Install the pinned SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Show what we are building with
+        run: |
+          dotnet --version
+          dotnet --list-sdks
+
+      - name: Install GitVersion
+        run: |
+          dotnet tool install --global GitVersion.Tool --version 5.12.0
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      # Written to RUNNER_TEMP, not the working tree: the clean-tree check below
+      # fails on any file the build leaves behind, and that check is worth more
+      # than the convenience of a local path.
+      - name: Compute the version
+        id: gv
+        run: |
+          dotnet-gitversion /output json > "$RUNNER_TEMP/gv.json"
+          {
+            echo "semver=$(jq -r .SemVer          "$RUNNER_TEMP/gv.json")"
+            echo "assembly=$(jq -r .AssemblySemVer "$RUNNER_TEMP/gv.json")"
+            echo "file=$(jq -r .AssemblySemFileVer "$RUNNER_TEMP/gv.json")"
+          } >> "$GITHUB_OUTPUT"
+          jq -r '"version: \(.FullSemVer)  branch: \(.BranchName)"' "$RUNNER_TEMP/gv.json"
+
+      - name: Cache NuGet
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          # Keyed on the lock files: a restore that would resolve differently
+          # gets a different key, so the cache can never serve stale packages.
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/packages.lock.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # --locked-mode fails if the lock files do not already describe exactly what
+      # would be restored. That turns "a transitive dependency moved" from a silent
+      # difference between two builds into a red build.
+      - name: Restore
+        run: dotnet restore --locked-mode
+
+      - name: Build
+        run: |
+          dotnet build --configuration Release --no-restore \
+            -p:Version=${{ steps.gv.outputs.semver }} \
+            -p:AssemblyVersion=${{ steps.gv.outputs.assembly }} \
+            -p:FileVersion=${{ steps.gv.outputs.file }}
+
+      - name: Test
+        run: dotnet test --configuration Release --no-build --logger "trx;LogFileName=results.trx"
+
+      # A published binary, not `dotnet run`: the smoke tests are about what the
+      # shipped artifact does, including its exit codes and which stream its
+      # output lands on.
+      - name: Publish for the smoke tests
+        run: dotnet publish src/Cli/Cli.csproj --configuration Release --no-build --output published
+
+      # The smoke suite parses the YAML plumb emits. Without pyyaml that check
+      # skips itself quietly, which is the worst of both worlds.
+      - name: Install the smoke test dependencies
+        run: python3 -m pip install --quiet pyyaml
+
+      - name: Smoke tests
+        env:
+          PYTHON: python3
+        run: bash tests/smoke/run.sh "$PWD/published/plumb"
+
+      - name: Pack
+        run: |
+          dotnet pack src/Cli/Cli.csproj --configuration Release --no-build --output artifacts \
+            -p:PackageVersion=${{ steps.gv.outputs.semver }}
+
+      # The build must not modify tracked files. If restore or build writes a lock
+      # file, a generated source, or a stamped version into the tree, this fails
+      # and names the file — rather than someone discovering an unexplained diff
+      # after a local build weeks later.
+      - name: Working tree is clean
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::the build modified tracked files"
+            git status --porcelain
+            git diff
+            exit 1
+          fi
+          echo "clean"
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: plumb-nupkg
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: '**/results.trx'
+          if-no-files-found: error
+
+  # Proves the build is actually reproducible rather than merely configured to be.
+  # Builds the same commit a second time, in a different directory, and compares
+  # the assembly hashes. Without this the determinism settings are an assertion.
+  reproducible:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Build twice and compare
+        run: |
+          set -euo pipefail
+          for pass in one two; do
+            rm -rf out-$pass
+            dotnet build src/Cli/Cli.csproj \
+              --configuration Release \
+              --output "out-$pass" \
+              -p:ContinuousIntegrationBuild=true
+          done
+
+          # Only our own assemblies: third-party packages are copied, not compiled,
+          # so comparing them tests the file system rather than the compiler.
+          for name in plumb.dll AzureDevOps.Api.dll CliServices.dll; do
+            a=$(sha256sum "out-one/$name" | cut -d' ' -f1)
+            b=$(sha256sum "out-two/$name" | cut -d' ' -f1)
+            if [ "$a" != "$b" ]; then
+              echo "::error::$name differs between two builds of the same commit"
+              echo "  $a"
+              echo "  $b"
+              exit 1
+            fi
+            echo "$name  $a"
+          done
+          echo "identical across both builds"

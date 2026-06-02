@@ -1,0 +1,48 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <!--
+    Reproducible builds. ContinuousIntegrationBuild is set by CI rather than here:
+    it normalises source paths into the assembly, which is what makes two builds
+    of the same commit byte-identical, but it also strips the local paths that a
+    debugger needs, so turning it on for local builds costs debugging and buys
+    nothing.
+  -->
+  <PropertyGroup>
+    <Deterministic>true</Deterministic>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+  </PropertyGroup>
+
+  <!--
+    Package identity. Deliberately carries no client name: this is delivered to a
+    different client from the one the prior toolset was built for, and package metadata
+    ships inside the nupkg where a stale company name is easy to miss.
+  -->
+  <PropertyGroup>
+    <Product>plumb</Product>
+    <Authors>KarlesP</Authors>
+    <Company>KarlesP</Company>
+    <Copyright>Copyright © $([System.DateTime]::Now.ToString(yyyy)) KarlesP</Copyright>
+    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/KarlesP/plumb-cli</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/KarlesP/plumb-cli</RepositoryUrl>
+    <PackageTags>azure-devops;cli;tui;versioning;scaffolding</PackageTags>
+    <!--
+      The version comes from GitVersion; CI passes it in as -p:Version. What
+      follows is only what a local build gets, and it is deliberately
+      0.0.0-local so a locally built package can never be mistaken for a
+      released one.
+    -->
+    <VersionPrefix Condition="'$(Version)' == ''">0.0.0</VersionPrefix>
+    <VersionSuffix Condition="'$(Version)' == ''">local</VersionSuffix>
+  </PropertyGroup>
+</Project>

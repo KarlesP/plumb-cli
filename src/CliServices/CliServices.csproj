@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Plumb.CliServices</RootNamespace>
+    <Description>Command-agnostic services shared by the CLI and the TUI.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AzureDevOps.Api\AzureDevOps.Api.csproj" />
+  </ItemGroup>
+
+</Project>

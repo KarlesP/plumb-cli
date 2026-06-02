@@ -1,0 +1,95 @@
+name: branch policy
+
+# Enforces the promotion direction in docs/BRANCHING.md.
+#
+# This exists because server-side branch protection is not available on private
+# repositories without GitHub Pro. It is a real check that runs on every pull
+# request and goes red on a wrong merge, but it cannot *block* the merge the way
+# a required status check can. Read it as a loud alarm, not a lock.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  direction:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the merge direction
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          echo "head: $HEAD_REF"
+          echo "base: $BASE_REF"
+
+          allowed() {
+            case "$BASE_REF" in
+              main)
+                # Work enters here, and hotfixes come back down to here.
+                case "$HEAD_REF" in
+                  feature/*|release/prod) return 0 ;;
+                esac
+                ;;
+              develop)
+                # Promotion from integration, or a hotfix backmerge.
+                case "$HEAD_REF" in
+                  main|release/prod) return 0 ;;
+                esac
+                ;;
+              release/prod)
+                # Promotion from staging, or an urgent fix.
+                case "$HEAD_REF" in
+                  develop|hotfix/*) return 0 ;;
+                esac
+                ;;
+            esac
+            return 1
+          }
+
+          if allowed; then
+            echo "OK: $HEAD_REF -> $BASE_REF is part of the promotion flow."
+            exit 0
+          fi
+
+          cat <<MSG
+          ::error::'$HEAD_REF' -> '$BASE_REF' is not an allowed merge.
+
+          The flow is one direction:
+
+              feature/*  ->  main  ->  develop  ->  release/prod
+
+          plus urgent fixes and their backmerges:
+
+              hotfix/*     ->  release/prod
+              release/prod ->  main      (backmerge, required)
+              release/prod ->  develop   (backmerge, required)
+
+          Note that main is the INTEGRATION branch here and release/prod is
+          production, which is the opposite of textbook GitFlow. See
+          docs/BRANCHING.md.
+          MSG
+          exit 1
+
+  backmerge-reminder:
+    # A hotfix that never comes back down disappears at the next promotion. This
+    # cannot be enforced at merge time, because the backmerge happens after the
+    # merge it would be blocking. So it is a comment on the PR instead.
+    if: startsWith(github.head_ref, 'hotfix/') && github.base_ref == 'release/prod'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Say what has to happen next
+        run: |
+          cat <<'MSG'
+          ::warning::This is a hotfix going straight into production.
+
+          After it merges, backmerge release/prod into BOTH main and develop.
+          Skipping that means the next develop -> release/prod promotion reverts
+          this fix, and the symptom is a bug that reappears with no commit
+          explaining why.
+          MSG

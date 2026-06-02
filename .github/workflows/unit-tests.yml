@@ -1,0 +1,81 @@
+name: unit tests
+
+# The fast one, scoped to where work actually happens.
+#
+# Pushes to feature/* and hotfix/* give feedback while the change is still in
+# your head, and every pull request into main runs it again against the merge
+# result rather than the branch tip — the two differ whenever main has moved.
+#
+# Pull requests into develop and release/prod are promotions, and they run here
+# too. verify.yml also covers them and also runs the tests, so this is a second
+# run of the same suite — bought deliberately. A promotion is the moment a change
+# reaches an environment someone depends on, and a thirty-second answer that says
+# only "the tests pass" is worth having next to a longer run whose failure could
+# be the build, the smoke tests, the pack or the reproducibility check. When the
+# fast check is green and the slow one is red, the failure is not in the tests.
+#
+# Pushes to those branches are still excluded. A push to a protected branch is
+# the promotion already having happened, and verify.yml covers it.
+#
+# Deliberately does not pack, publish, or run smoke tests — see verify.yml.
+# Splitting them means a broken test tells you so in under a minute instead of
+# after a full pipeline.
+
+on:
+  push:
+    branches:
+      - 'feature/**'
+      - 'hotfix/**'
+  pull_request:
+    branches:
+      - main
+      - develop
+      - release/prod
+  workflow_dispatch:
+
+concurrency:
+  group: unit-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # No version here: setup-dotnet reads global.json, so the SDK is pinned by
+      # a reviewable file rather than by a workflow edit.
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/packages.lock.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # --locked-mode turns a moved transitive dependency into a failed restore
+      # rather than a silent difference between two machines.
+      - name: Restore
+        run: dotnet restore --locked-mode
+
+      - name: Test
+        run: dotnet test --no-restore --logger "trx;LogFileName=unit.trx"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: '**/unit.trx'
+          if-no-files-found: error

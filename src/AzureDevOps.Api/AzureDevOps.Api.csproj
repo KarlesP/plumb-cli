@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Plumb.AzureDevOps.Api</RootNamespace>
+    <Description>API wrapper for Azure DevOps, tuned for an on-premises setup.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Refit was only ever pulled in transitively via Serilog.Exceptions.Refit,
+         even though this project is built on it. Reference it directly. -->
+    <PackageReference Include="Refit" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.1" />
+    <PackageReference Include="Serilog" Version="4.2.0" />
+    <PackageReference Include="Serilog.Extensions.Logging" Version="8.0.0" />
+  </ItemGroup>
+
+</Project>

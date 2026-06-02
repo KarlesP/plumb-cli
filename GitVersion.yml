@@ -1,0 +1,81 @@
+# GitVersion 5.12.0. v5 syntax throughout: `tag:` not `label:`, `mode:` not
+# `deployment-mode:`, `is-mainline` not `is-main-branch`. The examples in
+# docs/BRANCHING-VERSIONING-RELEASES.md section 5 are v6 and are not
+# interchangeable with this file.
+#
+# No preset is used, and every branch is configured explicitly, because the
+# branch names in this repository do not mean what they mean in stock GitFlow:
+# main is the integration branch, develop is staging, and release/prod is
+# production. See docs/BRANCHING.md. GitFlow/v1 would put clean release numbers
+# on the integration branch and prerelease numbers on production, and nothing
+# would fail — the versions would just be wrong.
+mode: ContinuousDelivery
+tag-prefix: '[vV]?'
+
+# A renamed flag is invisible to any branch-name heuristic, so breaking changes
+# have to be declared out loud.
+commit-message-incrementing: Enabled
+major-version-bump-message: '\+semver:\s?(breaking|major)'
+minor-version-bump-message: '\+semver:\s?(feature|minor)'
+patch-version-bump-message: '\+semver:\s?(fix|patch)'
+no-bump-message: '\+semver:\s?(none|skip)'
+
+branches:
+  # Production. Plays the role stock GitFlow gives to main.
+  #
+  # Configured under the `release` key rather than a new one: the built-in
+  # `release` regex is ^releases?[/-], which also matches release/prod, and two
+  # configs matching one branch is a coin toss. Narrowing this key's regex
+  # removes the competitor instead of racing it.
+  release:
+    regex: ^release/prod$
+    mode: ContinuousDelivery
+    tag: ''
+    increment: Patch
+    source-branches: [develop, hotfix]
+    is-mainline: true
+    is-release-branch: false
+    pre-release-weight: 55000
+
+  # Staging. increment None on purpose: the version arrives from main already
+  # bumped, and this branch only adds an rc counter. Incrementing here would bump
+  # twice for one change.
+  develop:
+    regex: ^dev(elop)?$
+    mode: ContinuousDeployment
+    tag: rc
+    increment: None
+    source-branches: [main]
+    is-release-branch: true
+    pre-release-weight: 30000
+
+  # Integration. Plays stock GitFlow's develop role, which is why it carries
+  # -alpha and owns the minor increment. ContinuousDeployment so every commit
+  # gets a distinct version without needing a tag per commit.
+  main:
+    regex: ^main$
+    mode: ContinuousDeployment
+    tag: alpha
+    increment: Minor
+    source-branches: [release]
+    tracks-release-branches: true
+    pre-release-weight: 0
+
+  feature:
+    regex: ^features?[/-](?<BranchName>.+)
+    mode: ContinuousDelivery
+    tag: useBranchName
+    increment: Inherit
+    source-branches: [main]
+    pre-release-weight: 30000
+
+  # Branches from production, not from main. Branching from main would drag every
+  # unreleased change into the hotfix. See docs/BRANCHING.md.
+  hotfix:
+    regex: ^hotfix(es)?[/-](?<BranchName>.+)
+    mode: ContinuousDelivery
+    tag: hotfix
+    increment: Patch
+    source-branches: [release]
+    is-release-branch: true
+    pre-release-weight: 30000

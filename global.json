@@ -1,0 +1,12 @@
+{
+  "$comment": [
+    "Pins the SDK exactly. rollForward is disabled on purpose: a different SDK is a",
+    "different compiler, and a different compiler can produce a different assembly",
+    "from identical source. Determinism starts here, not in the build flags.",
+    "Bump this deliberately, in its own commit, so a version change is reviewable."
+  ],
+  "sdk": {
+    "version": "10.0.400",
+    "rollForward": "disable"
+  }
+}
