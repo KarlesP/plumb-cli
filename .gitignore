@@ -1,0 +1,22 @@
+# build output
+bin/
+obj/
+packages/
+*.nupkg
+
+# runtime
+*.log
+
+# local credentials — never commit
+.env
+*.pat
+
+# CI
+artifacts/
+out-*/
+published/
+.nuget/
+*.trx
+
+# locally installed SDKs
+.dotnet/

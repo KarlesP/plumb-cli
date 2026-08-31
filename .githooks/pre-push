@@ -1,0 +1,35 @@
+#!/bin/sh
+# Refuses a direct push to a protected branch.
+#
+# Server-side protection needs GitHub Pro on a private repository, so this is the
+# local stand-in. It is a guardrail, not a control: it only runs on a machine
+# where the hook is installed, and `--no-verify` walks straight past it. Treat it
+# as a way to catch the habit, not as something that makes the branch safe.
+#
+# Install:  git config core.hooksPath .githooks
+
+protected='main develop release/prod'
+
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+    branch=${remote_ref#refs/heads/}
+
+    for p in $protected; do
+        [ "$branch" = "$p" ] || continue
+
+        # A push that fast-forwards a branch to a merge commit made locally is
+        # the normal promotion path, so the hook cannot tell "promotion" from
+        # "committed straight to production" by inspecting refs alone. It asks.
+        printf '\n' >&2
+        printf 'pre-push: %s is a protected branch.\n' "$branch" >&2
+        printf '\n' >&2
+        printf '  The flow is  feature/* -> main -> develop -> release/prod\n' >&2
+        printf '  and promotions go through a pull request, not a direct push.\n' >&2
+        printf '\n' >&2
+        printf '  If this really is a promotion merge you made locally, re-run with\n' >&2
+        printf '  --no-verify. If it is not, you are about to skip review.\n' >&2
+        printf '\n' >&2
+        exit 1
+    done
+done
+
+exit 0

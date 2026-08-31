@@ -1,0 +1,36 @@
+# Line endings.
+#
+# Two separate problems are solved here.
+#
+# A shell script with CRLF fails on Linux with a syntax error that points at the
+# wrong line, because bash reads the carriage return as part of the token. One
+# edit from Windows is enough to break CI, so the rule belongs in the repository
+# rather than in everyone's editor settings.
+#
+# And eol=lf is applied to the working copy, not only to what is stored. With
+# `text=auto` alone a Windows checkout gets CRLF, which then differs from
+# anything written with a plain newline and shows the whole tree as modified for
+# no reason at all.
+* text=auto eol=lf
+
+# Files where CRLF is a runtime failure rather than a cosmetic difference.
+*.sh    text eol=lf
+*.py    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.json  text eol=lf
+*.md    text eol=lf
+
+# The git hooks have no extension and are shell scripts.
+.githooks/*  text eol=lf
+
+*.cs      text eol=lf diff=csharp
+*.csproj  text eol=lf
+*.props   text eol=lf
+
+# Visual Studio rewrites the solution file with CRLF whenever it touches it.
+*.sln     text eol=crlf
+
+*.png binary
+*.ico binary
+*.vhd binary

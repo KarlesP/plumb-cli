@@ -1,0 +1,190 @@
+name: publish
+
+# Builds the distributable artifacts for a released version.
+#
+# Separate from release.yml on purpose. That workflow creates the tag; this one
+# reacts to it. Putting both in one file would mean a workflow whose own push
+# re-triggers it, and the ways round that are all worse than two files.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build, e.g. v0.3.1'
+        required: true
+
+permissions:
+  contents: write        # create the release and upload to it
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+
+jobs:
+  artifacts:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: ubuntu-latest
+            archive: zip
+          - rid: linux-x64
+            os: ubuntu-latest
+            archive: tar
+          - rid: osx-arm64
+            os: ubuntu-latest
+            archive: tar
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Install GitVersion
+        run: |
+          dotnet tool install --global GitVersion.Tool --version 5.12.0
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Compute the version
+        id: gv
+        run: echo "semver=$(dotnet-gitversion /showvariable SemVer)" >> "$GITHUB_OUTPUT"
+
+      # Restored per-RID, and without the lock, because a self-contained publish
+      # pulls runtime packs the lock file does not describe. Declaring the RIDs
+      # in the project instead breaks `dotnet pack`, which is RID-agnostic for a
+      # tool package.
+      #
+      # The lock guarantee is not lost, only located elsewhere: verify.yml
+      # restores this same commit in locked mode on every push, so a dependency
+      # that moved has already failed the build before any tag exists.
+      - run: dotnet restore --runtime ${{ matrix.rid }}
+
+      # Self-contained and single-file: the people this is delivered to should
+      # not have to install a .NET runtime first, and a version mismatch between
+      # their runtime and ours is a support conversation nobody wants.
+      - name: Publish ${{ matrix.rid }}
+        env:
+          ContinuousIntegrationBuild: true
+        run: |
+          dotnet publish src/Cli/Cli.csproj \
+            --configuration Release \
+            --runtime ${{ matrix.rid }} \
+            --self-contained true \
+            -p:PublishSingleFile=true \
+            -p:Version=${{ steps.gv.outputs.semver }} \
+            --output "out/${{ matrix.rid }}"
+
+      - name: Archive
+        run: |
+          set -euo pipefail
+          name="plumb-${{ steps.gv.outputs.semver }}-${{ matrix.rid }}"
+          mkdir -p dist
+
+          # The debug symbols are useful to us and noise to everyone else.
+          rm -f out/${{ matrix.rid }}/*.pdb
+
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            (cd "out/${{ matrix.rid }}" && zip -qr "../../dist/$name.zip" .)
+          else
+            tar -czf "dist/$name.tar.gz" -C "out/${{ matrix.rid }}" .
+          fi
+
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plumb-${{ matrix.rid }}
+          path: dist/*
+          if-no-files-found: error
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Install GitVersion
+        run: |
+          dotnet tool install --global GitVersion.Tool --version 5.12.0
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - id: gv
+        run: echo "semver=$(dotnet-gitversion /showvariable SemVer)" >> "$GITHUB_OUTPUT"
+
+      - run: dotnet restore --locked-mode
+
+      - name: Pack the global tool
+        env:
+          ContinuousIntegrationBuild: true
+        run: |
+          dotnet pack src/Cli/Cli.csproj \
+            --configuration Release \
+            --output packages \
+            -p:Version=${{ steps.gv.outputs.semver }} \
+            -p:PackageVersion=${{ steps.gv.outputs.semver }}
+
+      # Installing the package we just built is the only check that the thing
+      # people will actually run works. A green build says the code compiles, not
+      # that the tool installs and starts.
+      - name: Install it and run it
+        run: |
+          set -euo pipefail
+          dotnet tool install --global --add-source ./packages plumb \
+            --version ${{ steps.gv.outputs.semver }}
+          export PATH="$PATH:$HOME/.dotnet/tools"
+
+          installed=$(plumb --version)
+          echo "installed: $installed"
+          [ "$installed" = "${{ steps.gv.outputs.semver }}" ] || {
+            echo "::error::installed ${installed}, expected ${{ steps.gv.outputs.semver }}"
+            exit 1
+          }
+
+          # repo init contacts nothing, so it is the one command that can be
+          # exercised here end to end.
+          plumb repo init --strategy trunk --provider github --into "$RUNNER_TEMP/scaffold" --dry-run
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plumb-nupkg
+          path: packages/*.nupkg
+          if-no-files-found: error
+
+  release:
+    needs: [artifacts, package]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: downloaded
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          find downloaded -type f | sort
+
+          gh release create "$tag" \
+            --repo "${{ github.repository }}" \
+            --title "$tag" \
+            --generate-notes \
+            $(find downloaded -type f -print) \
+            || gh release upload "$tag" $(find downloaded -type f -print) --clobber

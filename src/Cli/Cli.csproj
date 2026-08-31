@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Plumb.Cli</RootNamespace>
+    <AssemblyName>plumb</AssemblyName>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>plumb</ToolCommandName>
+    <Description>Azure DevOps Server toolset, headless or TUI.</Description>
+    <InvariantGlobalization>true</InvariantGlobalization>
+
+    <!--
+      RuntimeIdentifiers is deliberately NOT set here. This is a PackAsTool
+      package and tool packages are RID-agnostic; declaring RIDs makes dotnet
+      pack look for per-RID output that a RID-less build never produced, and it
+      fails with MSB3030 on a file it was never going to have.
+
+      The release workflow restores per-RID instead. See publish.yml.
+
+      Deliberately not trimmed either: Terminal.Gui and Refit both resolve types
+      by reflection, and a trimmed build of either fails at runtime rather than
+      at build time.
+    -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="CliTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" Version="2.0.11" />
+    <PackageReference Include="Terminal.Gui" Version="2.0.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+    <PackageReference Include="Serilog" Version="4.2.0" />
+    <PackageReference Include="Serilog.Extensions.Logging" Version="8.0.0" />
+    <PackageReference Include="Serilog.Sinks.File" Version="6.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AzureDevOps.Api\AzureDevOps.Api.csproj" />
+    <ProjectReference Include="..\CliServices\CliServices.csproj" />
+  </ItemGroup>
+
+</Project>
